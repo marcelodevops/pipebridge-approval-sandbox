@@ -1,0 +1,35 @@
+name: Approval gate probe
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - run: printf '%s\n' 'approval-probe' > approval-probe.txt
+      - name: Upload inert file
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: approval-probe-${{ github.run_attempt }}
+          path: approval-probe.txt
+          retention-days: 1
+          if-no-files-found: error
+  gated:
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment: approval-control
+    steps:
+      - name: Restore inert file
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: approval-probe-${{ github.run_attempt }}
+          path: restored
+      - name: Verify contents and run gated body
+        run: |
+          test "$(cat restored/approval-probe.txt)" = approval-probe
+          echo gated-body-marker
+  downstream:
+    needs: gated
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo downstream-marker
