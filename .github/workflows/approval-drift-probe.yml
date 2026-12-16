@@ -6,17 +6,19 @@ on:
         description: Numeric ID recorded at review time
         required: true
         type: string
-permissions: {}
+permissions:
+  actions: read
 jobs:
   prepare:
     runs-on: ubuntu-latest
     steps:
       - name: Check reviewed environment identity
         env:
+          GH_TOKEN: ${{ github.token }}
           EXPECTED_ID: ${{ inputs.expected_environment_id }}
         run: |
           set -euo pipefail
-          curl -fsS --max-time 15 "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/approval-probe" |
+          curl -fsS --max-time 15 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/approval-probe" |
             jq -e --arg expected "$EXPECTED_ID" '(.id | tostring) == $expected' >/dev/null ||
             { echo "Environment identity check failed"; exit 1; }
       - run: printf '%s\n' 'approval-probe' > approval-probe.txt
