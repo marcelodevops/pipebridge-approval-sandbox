@@ -1,0 +1,65 @@
+name: Approval protection change probe
+on:
+  workflow_dispatch:
+    inputs:
+      expected_environment_id:
+        description: Numeric ID recorded at review time
+        required: true
+        type: string
+      expected_update:
+        description: Environment update timestamp recorded before dispatch
+        required: true
+        type: string
+permissions:
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check reviewed environment settings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_UPDATE: ${{ inputs.expected_update }}
+          EXPECTED_ID: ${{ inputs.expected_environment_id }}
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 15 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/approval-probe" |
+            jq -e --arg expected "$EXPECTED_ID" --arg updated "$EXPECTED_UPDATE" '(.id | tostring) == $expected and .updated_at == $updated' >/dev/null ||
+            { echo "Environment settings changed or could not be verified"; exit 1; }
+      - run: printf '%s\n' 'approval-probe' > approval-probe.txt
+      - name: Upload inert file
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: approval-probe-${{ github.run_attempt }}
+          path: approval-probe.txt
+          retention-days: 1
+          if-no-files-found: error
+  gated:
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment: approval-probe
+    steps:
+      - name: Recheck environment settings after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_UPDATE: ${{ inputs.expected_update }}
+          EXPECTED_ID: ${{ inputs.expected_environment_id }}
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 15 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/approval-probe" |
+            jq -e --arg expected "$EXPECTED_ID" --arg updated "$EXPECTED_UPDATE" '(.id | tostring) == $expected and .updated_at == $updated' >/dev/null ||
+            { echo "Environment settings changed or could not be verified"; exit 1; }
+      - name: Restore inert file
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: approval-probe-${{ github.run_attempt }}
+          path: restored
+      - name: Verify contents and run gated body
+        run: |
+          test "$(cat restored/approval-probe.txt)" = approval-probe
+          echo gated-body-marker
+  downstream:
+    needs: gated
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo downstream-marker
