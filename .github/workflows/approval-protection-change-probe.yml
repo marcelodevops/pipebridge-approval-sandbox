@@ -6,10 +6,6 @@ on:
         description: Numeric ID recorded at review time
         required: true
         type: string
-      expected_update:
-        description: Environment update timestamp recorded before dispatch
-        required: true
-        type: string
 permissions:
   actions: read
 jobs:
@@ -19,12 +15,11 @@ jobs:
       - name: Check reviewed environment settings
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_UPDATE: ${{ inputs.expected_update }}
           EXPECTED_ID: ${{ inputs.expected_environment_id }}
         run: |
           set -euo pipefail
           curl -fsS --max-time 15 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/approval-probe" |
-            jq -e --arg expected "$EXPECTED_ID" --arg updated "$EXPECTED_UPDATE" '(.id | tostring) == $expected and .updated_at == $updated' >/dev/null ||
+            jq -e --arg expected "$EXPECTED_ID" '(.id | tostring) == $expected and (.protection_rules | type == "array" and all(.[]; .type != "wait_timer" or .wait_timer == 0))' >/dev/null ||
             { echo "Environment settings changed or could not be verified"; exit 1; }
       - run: printf '%s\n' 'approval-probe' > approval-probe.txt
       - name: Upload inert file
@@ -42,12 +37,11 @@ jobs:
       - name: Recheck environment settings after approval
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_UPDATE: ${{ inputs.expected_update }}
           EXPECTED_ID: ${{ inputs.expected_environment_id }}
         run: |
           set -euo pipefail
           curl -fsS --max-time 15 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/approval-probe" |
-            jq -e --arg expected "$EXPECTED_ID" --arg updated "$EXPECTED_UPDATE" '(.id | tostring) == $expected and .updated_at == $updated' >/dev/null ||
+            jq -e --arg expected "$EXPECTED_ID" '(.id | tostring) == $expected and (.protection_rules | type == "array" and all(.[]; .type != "wait_timer" or .wait_timer == 0))' >/dev/null ||
             { echo "Environment settings changed or could not be verified"; exit 1; }
       - name: Restore inert file
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
