@@ -1,0 +1,72 @@
+name: Live approval record probe
+on:
+  workflow_dispatch:
+    inputs:
+      expected_environment_id:
+        description: Numeric ID recorded at review time
+        required: true
+        type: string
+permissions:
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check reviewed environment settings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_ID: ${{ inputs.expected_environment_id }}
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 15 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/approval-probe" |
+            jq -e --arg expected "$EXPECTED_ID" '(.id | tostring) == $expected and (.protection_rules | type == "array" and all(.[]; .type != "wait_timer" or .wait_timer == 0))' >/dev/null ||
+            { echo "Environment settings changed or could not be verified"; exit 1; }
+      - run: printf '%s\n' 'approval-probe' > approval-probe.txt
+      - name: Upload inert file
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: approval-probe-${{ github.run_attempt }}
+          path: approval-probe.txt
+          retention-days: 1
+          if-no-files-found: error
+  gated:
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment: approval-probe
+    steps:
+      - name: Recheck environment settings after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_ID: ${{ inputs.expected_environment_id }}
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 15 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/approval-probe" |
+            jq -e --arg expected "$EXPECTED_ID" '(.id | tostring) == $expected and (.protection_rules | type == "array" and all(.[]; .type != "wait_timer" or .wait_timer == 0))' >/dev/null ||
+            { echo "Environment settings changed or could not be verified"; exit 1; }
+      - name: Verify approval for this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          curl -fsS --max-time 15 -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e --argjson actor "$GITHUB_ACTOR_ID" '
+              map(select(any(.environments[]; .id == 30791246041))) |
+              length == 1 and .[0].state == "approved"
+              and .[0].user.id == 33641613 and .[0].user.id != $actor
+            ' >/dev/null
+      - name: Restore inert file
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: approval-probe-${{ github.run_attempt }}
+          path: restored
+      - name: Verify contents and run gated body
+        run: |
+          test "$(cat restored/approval-probe.txt)" = approval-probe
+          echo gated-body-marker
+  downstream:
+    needs: gated
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo downstream-marker
