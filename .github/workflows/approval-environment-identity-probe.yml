@@ -1,0 +1,31 @@
+name: Approval environment identity probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/approval-environment-identity-probe.yml']
+permissions:
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify reviewed environment ID
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_ID: '31228920686'
+        run: |
+          set -euo pipefail
+          endpoint="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/environments/approval-identity-probe-150"
+          actual=$(curl -fsS --max-time 15 -H "Authorization: Bearer $GH_TOKEN" "$endpoint" | jq -er '.id | numbers')
+          if [[ "$actual" != "$EXPECTED_ID" ]]; then
+            echo "Environment identity changed: expected $EXPECTED_ID, observed $actual"
+            exit 1
+          fi
+      - name: Run inert body
+        run: echo identity-probe-marker
+  downstream:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo downstream-marker
