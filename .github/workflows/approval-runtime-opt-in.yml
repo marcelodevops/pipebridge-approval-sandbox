@@ -1,0 +1,60 @@
+# Reviewed approval mapping: {"branch": "main", "environment": "approval-probe", "environment_id": 30791246041, "repository": "marcelodevops/pipebridge-approval-sandbox", "reviewers": ["User:33641613", "User:36630326"], "snapshot_sha256": {"branch_policies": "87503f079f529fece9bfab965cced07632b032859a3c38ec6b13dbcfb149aa45", "environment": "f87f498ddf2f125acbd2f889ea26f518dde063937cc86c0e062acb7d65620f71"}, "source": {"column": 13, "line": 5, "source_sha256": "e24e9a6a0e704d64e5c2ba536e002a4bd1478cec250e1b17e9c6d18918f3a6ef", "stage": "Deploy", "status": "parameterless_input_identified"}}
+name: Migrated Jenkins approval
+'on':
+  workflow_dispatch: null
+permissions:
+  actions: read
+jobs:
+  prepare:
+    if: github.repository == 'marcelodevops/pipebridge-approval-sandbox' && github.ref
+      == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+    - name: Check reviewed environment settings
+      env:
+        GH_TOKEN: ${{ github.token }}
+        EXPECTED_ID: '30791246041'
+      run: "set -euo pipefail\nendpoint=\"$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/environments/approval-probe\"\
+        \ncurl -fsS --max-time 15 -H \"Authorization: Bearer $GH_TOKEN\" \"$endpoint\"\
+        \ |\n  jq -e --arg expected \"$EXPECTED_ID\" '\n    (.id | tostring) == $expected\
+        \ and .can_admins_bypass == false\n    and .deployment_branch_policy == {\"\
+        protected_branches\":false,\"custom_branch_policies\":true}\n    and (.protection_rules\
+        \ | length == 2\n      and (map(.type) | sort) == [\"branch_policy\",\"required_reviewers\"\
+        ]\n      and (map(select(.type == \"required_reviewers\"))[0]\n        | .prevent_self_review\
+        \ == true\n        and ([.reviewers[] | [.type,.reviewer.id]] | sort)\n  \
+        \        == [[\"User\", 33641613], [\"User\", 36630326]]))\n  ' >/dev/null\n\
+        curl -fsS --max-time 15 -H \"Authorization: Bearer $GH_TOKEN\" \"$endpoint/deployment-branch-policies?per_page=100\"\
+        \ |\n  jq -e '.total_count == 1 and [.branch_policies[] | {name,type}] ==\
+        \ [{\"name\":\"main\",\"type\":\"branch\"}]' >/dev/null\n"
+  gated:
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment: approval-probe
+    steps:
+    - name: Recheck environment settings after approval
+      env:
+        GH_TOKEN: ${{ github.token }}
+        EXPECTED_ID: '30791246041'
+      run: "set -euo pipefail\nendpoint=\"$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/environments/approval-probe\"\
+        \ncurl -fsS --max-time 15 -H \"Authorization: Bearer $GH_TOKEN\" \"$endpoint\"\
+        \ |\n  jq -e --arg expected \"$EXPECTED_ID\" '\n    (.id | tostring) == $expected\
+        \ and .can_admins_bypass == false\n    and .deployment_branch_policy == {\"\
+        protected_branches\":false,\"custom_branch_policies\":true}\n    and (.protection_rules\
+        \ | length == 2\n      and (map(.type) | sort) == [\"branch_policy\",\"required_reviewers\"\
+        ]\n      and (map(select(.type == \"required_reviewers\"))[0]\n        | .prevent_self_review\
+        \ == true\n        and ([.reviewers[] | [.type,.reviewer.id]] | sort)\n  \
+        \        == [[\"User\", 33641613], [\"User\", 36630326]]))\n  ' >/dev/null\n\
+        curl -fsS --max-time 15 -H \"Authorization: Bearer $GH_TOKEN\" \"$endpoint/deployment-branch-policies?per_page=100\"\
+        \ |\n  jq -e '.total_count == 1 and [.branch_policies[] | {name,type}] ==\
+        \ [{\"name\":\"main\",\"type\":\"branch\"}]' >/dev/null\n"
+    - name: Verify approval for this run
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: "set -euo pipefail\ntest \"$GITHUB_RUN_ATTEMPT\" = 1\ncurl -fsS --max-time\
+        \ 15 -H \"Authorization: Bearer $GH_TOKEN\" \\\n  \"$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals\"\
+        \ |\n  jq -e --argjson actor \"$GITHUB_ACTOR_ID\" '\n    map(select(any(.environments[];\
+        \ .id == 30791246041))) |\n    length == 1 and .[0].state == \"approved\"\n\
+        \    and (.[0].user.id as $reviewer | ([33641613, 36630326] | index($reviewer))\
+        \ != null) and .[0].user.id != $actor\n  ' >/dev/null\n"
+    - name: Run migrated echo
+      run: printf '%s\n' 'Approved example'
